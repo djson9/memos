@@ -20,11 +20,11 @@ permissions:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, linux, x64, memos-production]
+    runs-on: ${{ vars.CI_NATIVE_RUNNER || 'middesk-macos' }}
     timeout-minutes: 90
     environment:
       name: production
-      url: https://jays-vm.tailade3f5.ts.net:8450
+      url: https://jays-mac-mini.tailade3f5.ts.net:8450
 
     steps:
       - name: Select newest main SHA
@@ -64,7 +64,7 @@ jobs:
             selected="$main_sha"
           fi
 
-          deployed="$(jq -r '.sha // empty' /var/lib/memos/deploy-state.json 2>/dev/null || true)"
+          deployed="$(jq -r '.sha // empty' $HOME/.local/share/native-services/memos-runtime/deploy-state.json 2>/dev/null || true)"
           skip=false
           if [ -z "$requested" ] && [ -n "$deployed" ]; then
             is_ancestor "$deployed" "$selected" || {
@@ -107,31 +107,34 @@ jobs:
             }
           done
 
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.sha }}
       - name: Build and deploy exact release
         if: steps.release.outputs.skip != 'true'
-        run: sudo /usr/local/sbin/memos-deploy '${{ steps.release.outputs.sha }}' "$GITHUB_RUN_ID"
+        run: python3 "$HOME/.local/share/native-services/deploy.py" memos "$GITHUB_WORKSPACE" '${{ steps.release.outputs.sha }}'
 
       - name: Verify production health and frontend
         run: |
           set -euo pipefail
           curl --noproxy '*' --fail --silent --show-error \
             --retry 12 --retry-all-errors --retry-delay 5 \
-            https://jays-vm.tailade3f5.ts.net:8450/healthz
+            https://jays-mac-mini.tailade3f5.ts.net:8450/healthz
           frontend="$(curl --noproxy '*' --fail --silent --show-error \
             --retry 12 --retry-all-errors --retry-delay 5 \
-            https://jays-vm.tailade3f5.ts.net:8450/)"
+            https://jays-mac-mini.tailade3f5.ts.net:8450/)"
           ! grep -Fq 'No embeddable frontend found.' <<< "$frontend"
           grep -Fq '<script' <<< "$frontend"
 
       - name: Capture deployment state
         if: always()
         run: |
-          if [ -f /var/lib/memos/deploy-state.json ]; then
+          if [ -f $HOME/.local/share/native-services/memos-runtime/deploy-state.json ]; then
             {
               echo '### Memos production state'
               echo
               echo '```json'
-              jq . /var/lib/memos/deploy-state.json
+              jq . $HOME/.local/share/native-services/memos-runtime/deploy-state.json
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
