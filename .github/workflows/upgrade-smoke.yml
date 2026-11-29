@@ -42,7 +42,7 @@ env:
 jobs:
   migration-upgrade:
     name: Upgrade from previous stable (${{ matrix.driver }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +68,7 @@ jobs:
 
   release-smoke:
     name: Fresh install and upgrade through the release image
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -98,7 +98,7 @@ jobs:
 
   entrypoint:
     name: Entrypoint secret handling
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6

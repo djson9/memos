@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build-frontend:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -50,7 +50,7 @@ jobs:
 
   build-push:
     needs: build-frontend
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: write
@@ -126,7 +126,7 @@ jobs:
 
   merge:
     needs: build-push
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: write

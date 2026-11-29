@@ -27,7 +27,7 @@ jobs:
 
   prepare:
     name: Extract Version
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -68,7 +68,7 @@ jobs:
   build-frontend:
     name: Build Frontend
     needs: [prepare, upgrade-smoke]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -115,7 +115,7 @@ jobs:
   build-binaries:
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm && format('v{0}', matrix.goarm) || '' }}
     needs: [prepare, build-frontend]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -204,7 +204,7 @@ jobs:
   checksums:
     name: Generate Checksums
     needs: [prepare, build-binaries]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Download binary artifacts
         uses: actions/download-artifact@v4
@@ -228,7 +228,7 @@ jobs:
     name: Publish GitHub Release
     needs: [prepare, build-binaries, checksums]
     if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: write
     steps:
@@ -257,7 +257,7 @@ jobs:
     name: Build Image ${{ matrix.platform }}
     needs: [prepare, build-frontend]
     if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: write
@@ -329,7 +329,7 @@ jobs:
     name: Publish Release Image Tags
     needs: [prepare, build-push]
     if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: write

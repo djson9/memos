@@ -15,7 +15,7 @@ concurrency:
 jobs:
   stale:
     name: Mark and Close Stale Items
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       actions: write
       issues: write
