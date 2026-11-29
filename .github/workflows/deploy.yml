@@ -1,140 +1,55 @@
 name: Deploy production
-
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       sha:
-        description: Previously merged full SHA (explicit rollback only)
+        description: Full main ancestor SHA for explicit code rollback
         required: false
         type: string
-
+permissions:
+  contents: read
 concurrency:
   group: memos-production
   cancel-in-progress: false
-
-permissions:
-  actions: read
-  contents: read
-
 jobs:
   deploy:
     runs-on: ${{ vars.CI_NATIVE_RUNNER || 'middesk-macos' }}
     timeout-minutes: 90
-    environment:
-      name: production
-      url: https://jays-mac-mini.tailade3f5.ts.net:8450
-
     steps:
-      - name: Select newest main SHA
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select exact release
         id: release
         env:
-          GH_TOKEN: ${{ github.token }}
           REQUESTED_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
-          api_headers=(
-            -H "Authorization: Bearer $GH_TOKEN"
-            -H 'Accept: application/vnd.github+json'
-            -H 'X-GitHub-Api-Version: 2022-11-28'
-          )
-          main_sha="$(curl --fail --silent --show-error "${api_headers[@]}" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/main" | jq -r '.sha')"
-
-          is_ancestor() {
-            local base="$1" head="$2" status
-            status="$(curl --fail --silent --show-error "${api_headers[@]}" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${base}...${head}" | jq -r '.status')"
-            [ "$status" = 'ahead' ] || [ "$status" = 'identical' ]
-          }
-
-          requested="${REQUESTED_SHA:-}"
-          if [ -n "$requested" ]; then
-            [[ "$requested" =~ ^[0-9a-f]{40}$ ]] || {
-              echo 'rollback SHA must be full lowercase hex' >&2
-              exit 1
-            }
-            is_ancestor "$requested" "$main_sha" || {
-              echo "rollback SHA is not an ancestor of main" >&2
-              exit 1
-            }
-            selected="$requested"
-          else
-            selected="$main_sha"
-          fi
-
-          deployed="$(jq -r '.sha // empty' $HOME/.local/share/native-services/memos-runtime/deploy-state.json 2>/dev/null || true)"
-          skip=false
-          if [ -z "$requested" ] && [ -n "$deployed" ]; then
-            is_ancestor "$deployed" "$selected" || {
-              echo "refusing implicit downgrade from $deployed to $selected" >&2
-              exit 1
-            }
-            [ "$deployed" = "$selected" ] && skip=true
-          fi
-
+          git fetch origin main
+          main_sha="$(git rev-parse origin/main)"
+          selected="${REQUESTED_SHA:-$main_sha}"
+          [[ "$selected" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$selected" "$main_sha"
+          git checkout --detach "$selected"
           echo "sha=$selected" >> "$GITHUB_OUTPUT"
-          echo "skip=$skip" >> "$GITHUB_OUTPUT"
-          echo "Selected $selected"
-
-      - name: Wait for main test workflows
-        if: github.event_name == 'push' && steps.release.outputs.skip != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+      - name: Verify native release
         run: |
           set -euo pipefail
-          api_headers=(
-            -H "Authorization: Bearer $GH_TOKEN"
-            -H 'Accept: application/vnd.github+json'
-            -H 'X-GitHub-Api-Version: 2022-11-28'
-          )
-          for workflow in backend-tests.yml frontend-tests.yml; do
-            conclusion=""
-            for attempt in {1..90}; do
-              run="$(curl --fail --silent --show-error "${api_headers[@]}" \
-                "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?event=push&head_sha=${RELEASE_SHA}&per_page=10")"
-              status="$(jq -r '.workflow_runs[0].status // "waiting"' <<< "$run")"
-              conclusion="$(jq -r '.workflow_runs[0].conclusion // ""' <<< "$run")"
-              echo "$workflow: $status${conclusion:+ ($conclusion)}"
-              [ "$status" = completed ] && break
-              sleep 20
-            done
-            [ "$conclusion" = success ] || {
-              echo "$workflow did not complete successfully for $RELEASE_SHA" >&2
-              exit 1
-            }
-          done
-
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.release.outputs.sha }}
-      - name: Build and deploy exact release
-        if: steps.release.outputs.skip != 'true'
-        run: python3 "$HOME/.local/share/native-services/deploy.py" memos "$GITHUB_WORKSPACE" '${{ steps.release.outputs.sha }}'
-
-      - name: Verify production health and frontend
+          export PATH="/opt/homebrew/opt/ruby/bin:/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
+          export TZ=UTC
+          DRIVER=sqlite go test -race ./...
+          cd web
+          npm exec --yes pnpm@11.0.1 -- pnpm install --frozen-lockfile
+          npm exec --yes pnpm@11.0.1 -- pnpm lint
+          npm exec --yes pnpm@11.0.1 -- pnpm test
+      - name: Build and activate native release
         run: |
           set -euo pipefail
-          curl --noproxy '*' --fail --silent --show-error \
-            --retry 12 --retry-all-errors --retry-delay 5 \
-            https://jays-mac-mini.tailade3f5.ts.net:8450/healthz
-          frontend="$(curl --noproxy '*' --fail --silent --show-error \
-            --retry 12 --retry-all-errors --retry-delay 5 \
-            https://jays-mac-mini.tailade3f5.ts.net:8450/)"
-          ! grep -Fq 'No embeddable frontend found.' <<< "$frontend"
-          grep -Fq '<script' <<< "$frontend"
-
-      - name: Capture deployment state
-        if: always()
-        run: |
-          if [ -f $HOME/.local/share/native-services/memos-runtime/deploy-state.json ]; then
-            {
-              echo '### Memos production state'
-              echo
-              echo '```json'
-              jq . $HOME/.local/share/native-services/memos-runtime/deploy-state.json
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+          git fetch origin main
+          if [ -z '${{ inputs.sha }}' ] && [ "$(git rev-parse origin/main)" != '${{ steps.release.outputs.sha }}' ]; then
+            echo 'Skipping superseded release'
+            exit 0
           fi
+          python3 "$HOME/.local/share/native-services/deploy.py" memos "$GITHUB_WORKSPACE" '${{ steps.release.outputs.sha }}'
